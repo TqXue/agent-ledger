@@ -1,0 +1,12 @@
+id: triage-status-retry
+version: "0.1.0"
+title: Synthetic triage with a gated retry but no narrative contract
+allowed_tools:
+  - ops_job_status
+  - change_retry_job
+required_facts:
+  - job_status
+required_judgments: []
+max_model_calls: 10
+max_tool_calls: 16
+max_finalization_failures: 3

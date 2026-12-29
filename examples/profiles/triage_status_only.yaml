@@ -1,0 +1,11 @@
+id: triage-status-only
+version: "0.1.0"
+title: Synthetic read-only triage
+allowed_tools:
+  - ops_job_status
+required_facts:
+  - job_status
+required_judgments: []
+max_model_calls: 10
+max_tool_calls: 16
+max_finalization_failures: 3

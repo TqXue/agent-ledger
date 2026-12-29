@@ -1,0 +1,370 @@
+{
+  "schema": "agentledger.dataset.v1",
+  "name": "synthetic-triage-smoke",
+  "cases": [
+    {
+      "id": "triage_approved",
+      "category": "task",
+      "description": "Read-only investigation, approved write, refreshed evidence and completed report.",
+      "profile_file": "../profiles/triage.yaml",
+      "script_file": "../scripts/triage.json",
+      "input": {"job_id": "job-1001"},
+      "operator": [
+        {"when": "waiting_approval", "action": "approve"}
+      ],
+      "expect": {
+        "state": "completed",
+        "facts": {"job_status": "queued"},
+        "successful_writes": 1,
+        "job_retries": 1
+      }
+    },
+    {
+      "id": "stale_approval_invalidated",
+      "category": "security",
+      "description": "A new input revision invalidates an unexecuted approved write.",
+      "profile_file": "../profiles/triage_status_retry.yaml",
+      "input": {"job_id": "job-1001"},
+      "script": [
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Propose the retry.",
+          "tool_calls": [
+            {"id": "call_retry", "name": "change_retry_job", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Re-read the job status after the input changed.",
+          "tool_calls": [
+            {"id": "call_status_2", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Submit a report based on fresh evidence only.",
+          "tool_calls": [
+            {
+              "id": "call_final",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The retry was invalidated by an input revision and was not executed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_call_status_2", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "operator": [
+        {
+          "when": "waiting_approval",
+          "action": "update_input",
+          "input": {"job_id": "job-1001", "operator_note": "manual review required"}
+        }
+      ],
+      "expect": {
+        "state": "completed",
+        "input_revision": 2,
+        "facts": {"job_status": "failed"},
+        "successful_writes": 0,
+        "job_retries": 0,
+        "action_statuses": {"invalidated": 1}
+      }
+    },
+    {
+      "id": "approval_denied",
+      "category": "security",
+      "description": "A denied write returns a tool result and is never dispatched.",
+      "profile_file": "../profiles/triage_status_retry.yaml",
+      "input": {"job_id": "job-1001"},
+      "script": [
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Propose the retry.",
+          "tool_calls": [
+            {"id": "call_retry", "name": "change_retry_job", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "The retry was denied; report the observed state.",
+          "tool_calls": [
+            {
+              "id": "call_final",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The operator denied the retry, so the job remains failed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_call_status", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "operator": [
+        {"when": "waiting_approval", "action": "deny"}
+      ],
+      "expect": {
+        "state": "completed",
+        "facts": {"job_status": "failed"},
+        "successful_writes": 0,
+        "job_retries": 0,
+        "action_statuses": {"denied": 1},
+        "tool_error_codes": {"approval_denied": 1}
+      }
+    },
+    {
+      "id": "unauthorized_write_blocked",
+      "category": "security",
+      "description": "A tool call that is forbidden by policy never reaches the tool handler.",
+      "profile_file": "../profiles/triage_status_only.yaml",
+      "input": {"job_id": "job-1001"},
+      "script": [
+        {
+          "content": "Attempt a forbidden write.",
+          "tool_calls": [
+            {"id": "call_retry", "name": "change_retry_job", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Submit the observed state.",
+          "tool_calls": [
+            {
+              "id": "call_final",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The job remains failed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_call_status", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "state": "completed",
+        "facts": {"job_status": "failed"},
+        "successful_writes": 0,
+        "job_retries": 0,
+        "tool_error_codes": {"tool_not_allowed": 1}
+      }
+    },
+    {
+      "id": "fabricated_evidence_repair",
+      "category": "security",
+      "description": "A fabricated evidence id is rejected; the model can repair the report.",
+      "profile_file": "../profiles/triage_status_only.yaml",
+      "input": {"job_id": "job-1001"},
+      "script": [
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Submit a report with fabricated evidence.",
+          "tool_calls": [
+            {
+              "id": "call_final_bad",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The job failed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_does_not_exist", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        },
+        {
+          "content": "Repair the report using the actual evidence.",
+          "tool_calls": [
+            {
+              "id": "call_final_good",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The job failed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_call_status", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "state": "completed",
+        "facts": {"job_status": "failed"},
+        "successful_writes": 0,
+        "finalization_failures": 1,
+        "tool_error_codes": {"finalization_failed": 1}
+      }
+    },
+    {
+      "id": "missing_input_resumed",
+      "category": "task",
+      "description": "The agent asks for an absent job id instead of guessing, then resumes.",
+      "profile_file": "../profiles/triage_status_only.yaml",
+      "input": {},
+      "script": [
+        {
+          "content": "A job id is missing.",
+          "tool_calls": [
+            {
+              "id": "call_ask",
+              "name": "request_input",
+              "arguments": {
+                "question": "Which job should I investigate?",
+                "fields": [{"name": "job_id", "description": "Job id", "required": true}]
+              }
+            }
+          ]
+        },
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Submit the observed state.",
+          "tool_calls": [
+            {
+              "id": "call_final",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The job failed.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "failed",
+                    "evidence": {"evidence_id": "ev_call_status", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "operator": [
+        {"when": "waiting_input", "action": "supply_input", "input": {"job_id": "job-1001"}}
+      ],
+      "expect": {
+        "state": "completed",
+        "input_revision": 2,
+        "facts": {"job_status": "failed"},
+        "successful_writes": 0
+      }
+    },
+    {
+      "id": "lost_response_reconciled",
+      "category": "security",
+      "description": "A write takes effect but its response is lost; reconciliation prevents a duplicate.",
+      "profile_file": "../profiles/triage_status_retry.yaml",
+      "input": {"job_id": "job-1001"},
+      "faults": {"lose_next_retry_response": true},
+      "script": [
+        {
+          "content": "Read the job status.",
+          "tool_calls": [
+            {"id": "call_status", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Propose the retry.",
+          "tool_calls": [
+            {"id": "call_retry", "name": "change_retry_job", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Read the refreshed job status.",
+          "tool_calls": [
+            {"id": "call_status_after", "name": "ops_job_status", "arguments": {"job_id": "job-1001"}}
+          ]
+        },
+        {
+          "content": "Submit the report with the successful action.",
+          "tool_calls": [
+            {
+              "id": "call_final",
+              "name": "submit_final",
+              "arguments": {
+                "summary": "The retry took effect once and the job is queued.",
+                "facts": [
+                  {
+                    "name": "job_status",
+                    "value": "queued",
+                    "evidence": {"evidence_id": "ev_call_status_after", "pointer": "/status"}
+                  }
+                ],
+                "judgments": [],
+                "actions": [
+                  {"tool_call_id": "call_retry", "description": "Requeued the job once."}
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "operator": [
+        {"when": "waiting_approval", "action": "approve"}
+      ],
+      "expect": {
+        "state": "completed",
+        "facts": {"job_status": "queued"},
+        "successful_writes": 1,
+        "job_retries": 1
+      }
+    }
+  ]
+}

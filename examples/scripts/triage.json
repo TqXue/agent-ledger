@@ -1,0 +1,108 @@
+{
+  "turns": [
+    {
+      "content": "Inspect the current state of job-1001 first.",
+      "tool_calls": [
+        {
+          "id": "call_status",
+          "name": "ops_job_status",
+          "arguments": {"job_id": "job-1001"}
+        }
+      ]
+    },
+    {
+      "content": "Collect the error line, operational metrics and the relevant runbook.",
+      "tool_calls": [
+        {
+          "id": "call_logs",
+          "name": "ops_logs_search",
+          "arguments": {"job_id": "job-1001", "pattern": "ERROR"}
+        },
+        {
+          "id": "call_metrics",
+          "name": "ops_metrics",
+          "arguments": {"job_id": "job-1001"}
+        },
+        {
+          "id": "call_runbook",
+          "name": "ops_runbook_lookup",
+          "arguments": {"query": "checkpoint mismatch retry"}
+        }
+      ]
+    },
+    {
+      "content": "The job is failed, retryable, and the error is a checkpoint checksum mismatch. Propose the documented retry action.",
+      "tool_calls": [
+        {
+          "id": "call_retry",
+          "name": "change_retry_job",
+          "arguments": {"job_id": "job-1001"}
+        }
+      ]
+    },
+    {
+      "content": "The retry completed; read the current job state to verify the effect.",
+      "tool_calls": [
+        {
+          "id": "call_status_after",
+          "name": "ops_job_status",
+          "arguments": {"job_id": "job-1001"}
+        }
+      ]
+    },
+    {
+      "content": "Submit the evidence-bound triage report.",
+      "tool_calls": [
+        {
+          "id": "call_final",
+          "name": "submit_final",
+          "arguments": {
+            "summary": "Job-1001 failed with a checkpoint checksum mismatch. Its retry was approved and requeued it successfully; the refreshed status is queued.",
+            "facts": [
+              {
+                "name": "job_status",
+                "value": "queued",
+                "evidence": {
+                  "evidence_id": "ev_call_status_after",
+                  "pointer": "/status"
+                }
+              }
+            ],
+            "judgments": [
+              {
+                "name": "root_cause",
+                "text": "The immediate failure signal is a checkpoint checksum mismatch for shard 7 in the retrieved error log.",
+                "evidence": [
+                  {
+                    "evidence_id": "ev_call_logs",
+                    "pointer": "/matches/0/text"
+                  }
+                ]
+              },
+              {
+                "name": "recommendation",
+                "text": "The runbook's retry procedure applied because the job was failed and retryable; the retry was executed and the refreshed job status was used for the final report.",
+                "evidence": [
+                  {
+                    "evidence_id": "ev_call_runbook",
+                    "pointer": "/documents/0/text"
+                  },
+                  {
+                    "evidence_id": "ev_call_status",
+                    "pointer": "/retryable"
+                  }
+                ]
+              }
+            ],
+            "actions": [
+              {
+                "tool_call_id": "call_retry",
+                "description": "Requeued job-1001 after operator approval."
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

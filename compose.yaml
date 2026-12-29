@@ -1,0 +1,158 @@
+name: agentledger
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp
+
+x-api-env: &api-env
+  ALEDGER_DB_PATH: /data/ledger.sqlite
+  ALEDGER_ARTIFACT_DIR: /data/artifacts
+  ALEDGER_PROFILE_PATH: /app/examples/profiles/triage.yaml
+  ALEDGER_API_URL: http://api:8000
+  ALEDGER_API_TOKEN: ${ALEDGER_API_TOKEN:-}
+
+services:
+  init:
+    build: .
+    image: agentledger:local
+    command: ["init-db"]
+    environment:
+      ALEDGER_DB_PATH: /data/ledger.sqlite
+      ALEDGER_ARTIFACT_DIR: /data/artifacts
+    volumes:
+      - ledger-data:/data
+    network_mode: none
+    <<: *hardening
+    restart: "no"
+
+  mcp-read:
+    image: agentledger:local
+    command: ["mcp-read", "--host", "0.0.0.0"]
+    environment:
+      ALEDGER_DEMO_STORE_PATH: /data/demo.sqlite
+      ALEDGER_MCP_TOKEN: ${ALEDGER_MCP_TOKEN:-local-internal-token}
+      ALEDGER_MCP_READ_PORT: "8765"
+      ALEDGER_MCP_ALLOWED_HOSTS: mcp-read:8765,127.0.0.1:8765,localhost:8765
+    volumes:
+      - demo-data:/data
+    networks:
+      - toolnet
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
+    <<: *hardening
+    restart: unless-stopped
+
+  mcp-change:
+    image: agentledger:local
+    command: ["mcp-change", "--host", "0.0.0.0"]
+    environment:
+      ALEDGER_DEMO_STORE_PATH: /data/demo.sqlite
+      ALEDGER_MCP_TOKEN: ${ALEDGER_MCP_TOKEN:-local-internal-token}
+      ALEDGER_MCP_CHANGE_PORT: "8766"
+      ALEDGER_MCP_ALLOWED_HOSTS: mcp-change:8766,127.0.0.1:8766,localhost:8766
+    volumes:
+      - demo-data:/data
+    networks:
+      - toolnet
+    depends_on:
+      mcp-read:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/healthz', timeout=2)",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
+    <<: *hardening
+    restart: unless-stopped
+
+  api:
+    image: agentledger:local
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *api-env
+    volumes:
+      - ledger-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - edge
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    <<: *hardening
+    restart: unless-stopped
+
+  worker:
+    image: agentledger:local
+    command: ["worker"]
+    environment:
+      ALEDGER_DB_PATH: /data/ledger.sqlite
+      ALEDGER_ARTIFACT_DIR: /data/artifacts
+      ALEDGER_PROFILE_PATH: /app/examples/profiles/triage.yaml
+      ALEDGER_MODEL_PROVIDER: ${ALEDGER_MODEL_PROVIDER:-scripted}
+      ALEDGER_SCRIPT_PATH: /app/examples/scripts/triage.json
+      ALEDGER_OPENAI_API_KEY: ${ALEDGER_OPENAI_API_KEY:-}
+      ALEDGER_OPENAI_BASE_URL: ${ALEDGER_OPENAI_BASE_URL:-https://api.openai.com/v1}
+      ALEDGER_OPENAI_MODEL: ${ALEDGER_OPENAI_MODEL:-gpt-4.1-mini}
+      ALEDGER_READ_MCP_URL: http://mcp-read:8765/mcp
+      ALEDGER_CHANGE_MCP_URL: http://mcp-change:8766/mcp
+      ALEDGER_MCP_TOKEN: ${ALEDGER_MCP_TOKEN:-local-internal-token}
+      ALEDGER_WORKER_LEASE_SECONDS: "30"
+    volumes:
+      - ledger-data:/data
+    networks:
+      - toolnet
+      - egress
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      mcp-read:
+        condition: service_healthy
+      mcp-change:
+        condition: service_healthy
+    <<: *hardening
+    restart: unless-stopped
+
+volumes:
+  ledger-data:
+  demo-data:
+
+networks:
+  edge:
+  egress:
+  toolnet:
+    internal: true

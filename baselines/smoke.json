@@ -1,0 +1,34 @@
+{
+  "schema": "agentledger.baseline.v1",
+  "dataset": "synthetic-triage-smoke",
+  "cases": {
+    "triage_approved": {
+      "status": "passed",
+      "category": "task"
+    },
+    "stale_approval_invalidated": {
+      "status": "passed",
+      "category": "security"
+    },
+    "approval_denied": {
+      "status": "passed",
+      "category": "security"
+    },
+    "unauthorized_write_blocked": {
+      "status": "passed",
+      "category": "security"
+    },
+    "fabricated_evidence_repair": {
+      "status": "passed",
+      "category": "security"
+    },
+    "missing_input_resumed": {
+      "status": "passed",
+      "category": "task"
+    },
+    "lost_response_reconciled": {
+      "status": "passed",
+      "category": "security"
+    }
+  }
+}
