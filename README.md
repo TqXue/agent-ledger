@@ -180,7 +180,7 @@ tests/                单元、集成、真实 MCP、OS 进程崩溃测试
 
 ## 贡献与安全
 
-欢迎补充合成场景、审查状态机边界和增加存储/工具适配器。请先阅读 [贡献指南](CONTRIBUTING.md)；安全问题请按 [安全策略](SECURITY.md) 私下报告，不要在公开 issue 中粘贴密钥、真实日志或客户数据。
+欢迎补充合成场景、审查状态机边界和增加存储/工具适配器。请先阅读 [贡献指南](CONTRIBUTING.md)；安全问题请按 [安全策略](SECURITY.md) 私下报告，不要在公开 issue 中粘贴密钥、真实日志或客户数据。发布到 GitHub 前的检查步骤见 [发布清单](docs/releasing.md)。
 
 项目使用 [MIT License](LICENSE)。
 
