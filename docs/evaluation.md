@@ -112,7 +112,7 @@ docker run --rm --network none agentledger:local eval --baseline baselines/smoke
 6. `missing_input_resumed`
 7. `lost_response_reconciled`
 
-独立的 pytest 测试集还覆盖操作系统级进程强杀与租约接管、过期证据与跨运行引用、产物哈希篡改、真实 MCP 往返，以及 HTTP API 流程。
+独立的 pytest 测试集还覆盖操作系统级进程强杀与租约接管、人工对账 API 的正反路径（包括越权对账与重复对账冲突）、审批后工具契约变化、模型/工具/最终校验预算边界、过期证据与跨运行引用、产物哈希篡改、真实 MCP 往返，以及 HTTP API 流程。
 
 ## 新增用例
 
