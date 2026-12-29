@@ -1,48 +1,40 @@
-# Changelog
+# 更新日志
 
 ## 0.1.0 — 2026-12-29
 
-First public reference release.
+首个公开参考版本。
 
-### Runtime
+### 运行时
 
-- append-only SQLite event ledger, materialized run state and Alembic migration;
-- worker leases, heartbeats, lease epochs and stale-worker fencing;
-- persisted model decisions, per-step actions and crash-safe checkpoints;
-- approval-gated writes bound to canonical arguments, input revision and tool
-  contract fingerprint;
-- input revision API with invalidation of proposed and unexecuted approved
-  actions;
-- stable idempotency keys, tool reconciliation lookups and manual
-  `needs_reconcile` resolution;
-- bounded model, tool and finalization budgets.
+- 仅追加的 SQLite 事件账本、运行状态投影与 Alembic 迁移；
+- worker 租约、心跳、租约纪元与过期 worker 围栏（fencing）；
+- 持久化模型决策、逐动作记录与崩溃安全的检查点；
+- 写操作审批绑定规范化参数、输入修订与工具契约指纹；
+- 输入修订 API，使待审批和已批准但未执行的写操作失效；
+- 稳定的幂等键、工具对账查询，以及 `needs_reconcile` 的人工处理；
+- 模型调用、工具调用与最终报告修复次数的预算上限。
 
-### Tools and evidence
+### 工具与证据
 
-- two real MCP Streamable HTTP services (read-only and change);
-- server-side tool contracts with effect classification and injected
-  idempotency keys;
-- content-addressed artifacts and current-revision evidence records;
-- deterministic final-report gate for facts, judgments and action claims;
-- API and CLI for runs, SSE events, approvals, input revisions, reconciliation
-  and cancellation.
+- 两个真实的 MCP Streamable HTTP 服务：只读服务与变更服务；
+- 服务端工具契约，包含效果分类与运行时注入的幂等键；
+- 内容寻址产物与当前输入修订下的证据记录；
+- 针对事实、判断和动作声明的确定性最终报告闸门；
+- 运行、SSE 事件、审批、输入修订、人工对账与取消的 API 和 CLI。
 
-### Evaluation and traceability
+### 评测与可追溯性
 
-- deterministic scripted model plus OpenAI-compatible adapter;
-- seven-case offline smoke suite with separate task/security reporting;
-- committed baseline, baseline comparison and seeded-regression tests;
-- trace export, event-based message reconstruction and offline trace grading;
-- real MCP integration test, OS-level worker process kill test and Compose smoke.
+- 确定性脚本模型与 OpenAI 兼容适配器；
+- 7 个离线场景，任务用例与安全用例分开报告；
+- 已提交的基线、基线比较与植入回归测试；
+- Trace 导出、基于事件的消息重建与离线 Trace 评分；
+- 真实 MCP 集成测试、操作系统级 worker 进程强杀测试与 Compose 冒烟测试。
 
-### Packaging and documentation
+### 打包与文档
 
-- non-root multi-stage Docker image and hardened Compose topology;
-- read-only MCP documentation and synthetic operations demo;
-- architecture, guarantees, evaluation, threat-model and design-decision docs;
-- GitHub Actions for lint, type check, tests, offline evaluation, network-off
-  evaluation and Compose end-to-end smoke.
+- 非 root 多阶段 Docker 镜像与加固后的 Compose 拓扑；
+- 只读/变更 MCP 服务文档与合成运维演示；
+- 架构、保证与语义、评测、威胁模型和设计决策文档；
+- GitHub Actions：Lint、类型检查、测试、离线评测、断网评测与 Compose 端到端冒烟。
 
-The release deliberately does not include multi-tenancy, distributed
-infrastructure, arbitrary shell execution, semantic truth judging, long-term
-memory, RAG, schedulers or a UI. See the README for scope and known limits.
+本版本有意不包含多租户、分布式基础设施、任意 shell 执行、语义真值裁判、长期记忆、RAG、调度器或可视化界面。范围与已知限制见 README。

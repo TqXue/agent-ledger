@@ -1,38 +1,24 @@
-# Security policy
+# 安全策略
 
-## Supported versions
+## 支持的版本
 
-The `main` branch and the latest `0.1.x` release receive security fixes. This is
-a pre-1.0 reference runtime; there is no LTS commitment.
+`main` 分支和最新的 `0.1.x` 发布版本接收安全修复。这是一个 1.0 之前的参考运行时，不提供 LTS 承诺。
 
-## Reporting a vulnerability
+## 报告漏洞
 
-After the repository is published, use GitHub's **Security → Report a
-vulnerability** private advisory flow. Do not open a public issue for an
-unfixed bypass and do not attach real company logs, API keys, customer data or
-internal prompts.
+仓库发布后，请使用 GitHub 的 **Security → Report a vulnerability** 私密安全公告流程。不要为尚未修复的绕过公开 issue，也不要在其中附带真实公司日志、API Key、客户数据或内部提示词。
 
-Useful reports include the affected commit, the smallest synthetic reproduction,
-the security property that was violated and which test or assertion should have
-caught it. Candidate in-scope classes:
+一份有用的报告通常包含：受影响的提交、最小化的合成复现、被破坏的安全属性，以及本应由哪条测试或断言捕获它。以下方向属于范围内的问题：
 
-- a model call that causes a write without a matching allow decision;
-- an approval that remains usable after input, argument or tool-contract change;
-- a duplicate effective write after a crash that the idempotency contract should
-  have prevented;
-- bypass of the evidence/revision gate or artifact hash check;
-- MCP bearer-token bypass or an unexpected route from a tool container to the
-  ledger, API or public internet in the supplied Compose topology;
-- API authorization bypass when a token is configured.
+- 缺少匹配的 `allow` 决策时，模型调用却导致写操作执行；
+- 输入、参数或工具契约发生变化后，审批仍然可用；
+- 崩溃后出现了本应由幂等契约避免的重复有效写操作；
+- 绕过证据、输入修订闸门或产物哈希校验；
+- 绕过 MCP Bearer Token，或在仓库提供的 Compose 拓扑中，工具容器能够访问账本、API 或公网；
+- 配置了 Token 后仍可绕过 API 鉴权。
 
-The documented decision to verify provenance rather than semantic truth, the
-trust placed in tool server images, and the single-operator limitations are not
-by themselves vulnerabilities, but we welcome concrete counterexamples showing
-that the documented guarantees are stronger than the implementation.
+文档已经明确：完成闸门校验的是来源与一致性，而非语义真值；工具服务器镜像属于可信边界；当前系统面向单操作者。这些限制本身不视为漏洞。但如果你能给出具体反例，证明实现弱于文档所声称的保证，欢迎报告。
 
-## Handling secrets
+## 处理敏感信息
 
-Never put real credentials, customer data or internal system details in an
-issue, trace bundle, test fixture or pull request. The shipped data is
-synthetic. Run input, tool results, artifacts and exported traces are stored
-without general redaction; treat a trace as potentially sensitive.
+不要在 issue、Trace 包、测试夹具或 Pull Request 中放入真实凭据、客户数据或内部系统细节。仓库提供的数据全部是合成的。运行输入、工具结果、产物和导出的 Trace 会按原样存储，没有通用脱敏；请将 Trace 视为可能包含敏感信息。
