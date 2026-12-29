@@ -1,93 +1,68 @@
-# Threat model and security notes
+# 威胁模型与安全说明
 
-AgentLedger is a local reference runtime. This document states the boundary so
-that a demo result is not mistaken for a production security certification.
+AgentLedger 是一个本地参考运行时。本文档说明安全边界，避免把演示结果误认为生产安全认证。
 
-## Assets
+## 资产
 
-- the operator's authority to approve an exact side effect;
-- integrity of inputs, evidence, ledger events and final reports;
-- the synthetic job state and host resources in the Compose deployment;
-- any data a future user places in tool results or run inputs.
+- 操作者批准确切副作用的权限；
+- 输入、证据、账本事件和最终报告的完整性；
+- Compose 部署中的合成任务状态与宿主机资源；
+- 未来用户可能放入工具结果或运行输入中的任何数据。
 
-## Trusted and untrusted components
+## 可信与不可信组件
 
-| Component | Assumption |
+| 组件 | 假设 |
 | --- | --- |
-| model and model output | untrusted decision maker; may hallucinate, be prompt-injected or propose malicious arguments |
-| operator | trusted to approve the exact proposal shown; API access must be protected if not loopback-only |
-| MCP server code and images | trusted part of the scaffold; they are not an arbitrary-code sandbox |
-| ledger database and artifact files | trusted integrity boundary; artifact bytes are hash-checked on read and grading |
-| Docker host | trusted; container isolation protects the host from mistakes but is not a multi-tenant boundary |
+| 模型及模型输出 | 不可信的决策者；可能产生幻觉、被提示注入，或提出恶意参数 |
+| 操作者 | 可信地批准实际展示的提案；如果 API 不仅限于回环地址，必须保护 API 访问 |
+| MCP 服务代码与镜像 | 脚手架中的可信部分；它们不是任意代码沙箱 |
+| 账本数据库与产物文件 | 可信的完整性边界；读取和评分时会校验产物字节的哈希 |
+| Docker 宿主机 | 可信；容器隔离可防止错误影响宿主机，但不是多租户边界 |
 
-The model can be persuaded by text inside a log or document. The design does not
-try to prevent that at the prompt level. It prevents the resulting **capability**
-from exceeding the profile: write tools require an out-of-band approval, each
-approval is bound to visible arguments, and no shell tool is exposed. Prompt
-injection remains relevant to the operator reviewing a proposal and to semantic
-correctness of judgments.
+模型可能被日志或文档中的文本说服。本设计不试图在提示词层面阻止这一点，而是阻止由此产生的**能力**超出 Profile 范围：写工具必须经过带外审批，每次审批都绑定在可见参数上，且不暴露 shell 工具。提示注入仍然会影响操作者如何审阅提案，以及判断字段的语义正确性。
 
-## Threats and mitigations
+## 威胁与缓解措施
 
-| Threat | Mitigation in v0.1 | Residual risk |
+| 威胁 | v0.1 的缓解措施 | 残余风险 |
 | --- | --- | --- |
-| model calls a forbidden tool | profile allowlist checked before dispatch; unknown tools rejected | a permitted read tool can still read whatever the synthetic service exposes |
-| model changes arguments after approval | proposal freezes canonical args and hash; a new call needs a new approval | operator must review the exact args |
-| stale approval reused after input change | revision is bound to the action and checked before execution; stale turns are closed | already executing writes can finish |
-| contract changes under an approved action | contract fingerprint is compared before execution; mismatch invalidates | schema-level only; server semantic changes are not detected |
-| duplicate write after a crash | stable idempotency key, optional reconcile tool, persistent dedupe in the demo change service | tools that cannot dedupe or reconcile stop for human resolution |
-| fabricated evidence ID / leaked pointer | evidence is run-scoped, hash-checked and revision-checked | valid evidence can be misinterpreted |
-| someone edits artifacts | SHA-256 verification against recorded evidence | an attacker who can rewrite both ledger and blobs is outside this boundary |
-| MCP server reaches the internet | MCP containers are only on an internal network | host compromise or misconfigured Compose is outside scope |
-| MCP server reads run secrets | ledger and demo volumes are separate; API and worker do not expose secrets to MCP tools | tool outputs themselves may contain sensitive data |
-| API exposed without authorization | binds 127.0.0.1 by default; optional Bearer token | disabling the token and publishing the port is unsafe; no rate limiting |
-| secrets in prompts/logs | tokens and environment variables are not included in prompts or events | run inputs, tool outputs, artifacts and traces are stored as-is; no general redaction |
-| resource exhaustion | per-run model/tool/finalization budgets, container limits/cap drop | no request rate limiting; a local operator can still consume resources |
-| supply-chain compromise | locked dependencies, pinned Python base, minimal dependencies, CI checks | no reproducible-build attestation or signed image in v0.1 |
+| 模型调用被禁止的工具 | 派发前检查 Profile 允许列表；拒绝未知工具 | 被允许的只读工具仍然可以读取合成服务暴露的全部内容 |
+| 模型在审批后修改参数 | 提案冻结规范化参数与哈希；新的调用需要新的审批 | 操作者必须审阅确切的参数 |
+| 输入变化后复用旧审批 | 动作绑定输入修订，执行前检查；过期回合会被关闭 | 已经在执行的写操作仍可能完成 |
+| 已批准的动作遇到契约变化 | 执行前比较契约指纹；不一致则使审批失效 | 仅限 schema 级别；服务端不改变 schema 的语义变化无法检测 |
+| 崩溃后重复写操作 | 稳定幂等键、可选的对账工具、演示变更服务中的持久化去重 | 无法去重或对账的工具会停下来等待人工处理 |
+| 伪造证据 ID 或泄漏 Pointer | 证据限定在运行范围内，并进行哈希与修订校验 | 真实证据仍可能被误解 |
+| 有人编辑产物 | 对已记录证据校验 SHA-256 | 能同时改写账本与产物文件的攻击者不在本边界内 |
+| MCP 服务访问公网 | MCP 容器只接入内部网络 | 宿主机被攻陷或 Compose 配置错误不在范围内 |
+| MCP 服务读取运行密钥 | 账本卷与演示数据卷分离；API 与 worker 不向 MCP 工具暴露密钥 | 工具输出本身可能包含敏感数据 |
+| API 未授权暴露 | 默认绑定 127.0.0.1，可选 Bearer Token | 关闭 Token 并发布端口是不安全的；没有限流 |
+| 提示词/日志中的密钥 | Token 和环境变量不会进入提示词或事件 | 运行输入、工具输出、产物和 Trace 会按原样存储，没有通用脱敏 |
+| 资源耗尽 | 每次运行的模型/工具/最终校验预算，容器限制与 capability 移除 | 没有请求速率限制；本地操作者仍可消耗资源 |
+| 供应链被攻陷 | 锁定依赖、固定 Python 基础镜像、最小依赖、CI 检查 | v0.1 没有可复现构建证明或签名镜像 |
 
-## Network and filesystem layout
+## 网络与文件系统布局
 
-The Compose stack separates:
+Compose 栈将以下部分分开：
 
-- an `edge` network with the API and host port `127.0.0.1:8000`;
-- a `toolnet` internal network with worker and MCP servers;
-- an `egress` network for the worker if a real model provider is enabled;
-- a `demo-data` volume readable by MCP servers;
-- a separate `ledger-data` volume for the API and worker.
+- `edge` 网络：包含 API，并暴露宿主机端口 `127.0.0.1:8000`；
+- `toolnet` 内部网络：包含 worker 与 MCP 服务；
+- `egress` 网络：仅在启用真实模型提供方时供 worker 使用；
+- `demo-data` 卷：供 MCP 服务读写；
+- 独立的 `ledger-data` 卷：供 API 与 worker 使用。
 
-The API container does not join `toolnet`. MCP containers do not join `egress`.
-Containers run as UID 10001 with a read-only root filesystem, no added
-capabilities, `no-new-privileges` and a temporary `/tmp`. The internal MCP token
-is defence in depth, not the only boundary. No Docker socket is mounted.
+API 容器不加入 `toolnet`。MCP 容器不加入 `egress`。容器以 UID 10001 运行，使用只读根文件系统、不添加 capability、启用 `no-new-privileges`，并使用临时 `/tmp`。内部 MCP Token 是纵深防御，而不是唯一边界。没有挂载 Docker Socket。
 
-## Authentication and deployment
+## 认证与部署
 
-The scaffold targets a local operator. The API has no users, roles or tenant
-isolation. When exposed beyond loopback, set `ALEDGER_API_TOKEN`, terminate TLS
-at a proxy and restrict who can read run inputs and artifacts. The default MCP
-token in Compose is a development value documented in `.env.example`; change it
-on any shared host.
+脚手架的受众是本地操作者。API 没有用户、角色或租户隔离。当 API 暴露到回环地址之外时，应设置 `ALEDGER_API_TOKEN`、在代理层终止 TLS，并限制谁可以读取运行输入和产物。Compose 中的默认 MCP Token 是 `.env.example` 中记录的开发用值；在任何共享主机上都要修改它。
 
-## Data handling
+## 数据处理
 
-All shipped scenarios, prompts, logs and metrics are synthetic. Tool results
-and run inputs are persisted in the event log, messages, artifacts and exported
-traces. The model provider receives messages and tool outputs needed for a turn.
-There is no built-in PII detection, redaction or retention policy. Do not point
-this scaffold at production logs without adding those controls and reviewing the
-model provider's data handling.
+随仓库提供的场景、提示词、日志和指标全部是合成的。工具结果和运行输入会持久化到事件日志、消息、产物与导出的 Trace 中。模型提供方会收到完成回合所需的消息和工具输出。系统没有内置 PII 检测、脱敏或保留策略。在增加这些控制并审查模型提供方的数据处理方式之前，不要把这个脚手架指向生产日志。
 
-## Out of scope
+## 不在范围内
 
-Multi-tenant isolation, per-run containers or volumes, hostile user-supplied code,
-arbitrary shell execution, distributed consensus, denial-of-service resistance
-against a privileged operator, semantic truth verification and regulatory
-compliance are not provided.
+以下内容不在提供范围内：多租户隔离、每次运行独立容器或卷、敌意用户提供的代码、任意 shell 执行、分布式共识、抵御有权限操作者的拒绝服务攻击、语义真值验证以及合规认证。
 
-## Reporting
+## 报告问题
 
-Once the repository is published, report suspected policy bypasses, approval or
-evidence-gate escapes, artifact tampering paths or container-boundary issues
-through GitHub's private vulnerability reporting channel. Do not include real
-company logs, API keys or customer information in a public issue. See
-[SECURITY.md](../SECURITY.md).
+仓库发布后，请通过 GitHub 的私密漏洞报告渠道报告可疑的策略绕过、审批或证据闸门逃逸、产物篡改路径或容器边界问题。不要在公开 issue 中包含真实公司日志、API Key 或客户信息。详见 [SECURITY.md](../SECURITY.md)。

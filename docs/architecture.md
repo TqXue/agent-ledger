@@ -1,189 +1,122 @@
-# Architecture
+# 架构
 
-AgentLedger is a single-host reference runtime. The point is not to hide the
-hard parts behind a framework; every state transition that matters is explicit
-in SQLite and in the event log.
+AgentLedger 是一个单机参考运行时。它的重点不是把困难部分藏到框架后面，而是让每一个关键状态迁移都明确地记录在 SQLite 和事件日志里。
 
-## Processes and trust zones
+## 进程与信任区域
 
-| Component | Responsibility | Does not do |
+| 组件 | 职责 | 不负责 |
 | --- | --- | --- |
-| FastAPI (`api`) | accepts runs and input revisions, records approvals/reconciliation/cancellation, serves events, artifacts and traces | execute tools, run the model, approve its own proposals |
-| Worker | claims runs, calls the model, applies policy, dispatches tools, validates final reports | serve public HTTP |
-| MCP read server | synthetic job status, logs, metrics and runbook lookup | hold the ledger, reach the public internet |
-| MCP change server | synthetic retry action with an idempotency key and operation lookup | accept an unapproved action from the model directly |
-| SQLite + local blobs | durable event log, materialized run rows, action/evidence metadata, content-addressed artifacts | replace a distributed database |
+| FastAPI（`api`） | 接收运行与输入修订，记录审批/对账/取消，提供事件、产物和 Trace | 执行工具、调用模型、批准自己提出的提案 |
+| Worker | 领取运行、调用模型、应用策略、派发工具、校验最终报告 | 对外提供 HTTP 服务 |
+| MCP 只读服务 | 合成的任务状态、日志、指标和运行手册查询 | 持有账本、访问公网 |
+| MCP 变更服务 | 带幂等键的合成重试动作，以及对账查询 | 直接接受模型未经批准的动作 |
+| SQLite + 本地产物文件 | 持久化事件日志、物化运行记录、动作/证据元数据、内容寻址产物 | 替代分布式数据库 |
 
-The API and worker share only a ledger volume. They have no direct network
-dependency on each other. MCP containers receive a separate demo-data volume
-and a short-lived internal token. The worker joins the internal tool network and
-an egress network used only by a real model adapter. MCP containers are not on
-the egress network. No component mounts the Docker socket.
+API 与 worker 只共享账本卷，彼此之间没有直接网络依赖。MCP 容器挂载独立的演示数据卷，并使用短期内部 Token。worker 同时加入内部工具网络，以及仅供真实模型适配器使用的出口网络。MCP 容器不在出口网络上。没有任何组件挂载 Docker Socket。
 
-The synthetic change service is deliberately useful as an honest test double:
-its operation table is persistent and keyed by idempotency key, so "one effect"
-can be checked by reading state, not by counting function calls.
+合成变更服务是一个刻意设计、诚实可信的测试替身：它的操作表会持久化，并以幂等键为索引，因此“只生效一次”可以通过读取状态来检查，而不是只统计函数调用次数。
 
-## Run loop
+## 运行循环
 
-1. `POST /v1/runs` commits a `run_created` event with the immutable profile
-   snapshot and the initial context. The run is `queued`.
-2. A worker claims a claimable run (`queued` or expired `running`), increments
-   the lease epoch and starts a heartbeat. Every later mutation checks the
-   owner, epoch, status and unexpired lease inside the same SQLite transaction.
-3. Context consists of the profile playbook, the current input, and messages
-   reconstructed from the materialized message array. The array itself is
-   reproducible from events (`run_created`, `model_responded`, `tool_result`,
-   `user_message`).
-4. A model response is committed before any call is executed. Its internal
-   `_turn_revision` records which input revision the model actually saw.
-5. Tool calls are processed sequentially:
-   - control tools (`submit_final`, `request_input`, `artifact_read`) are
-     handled by the runtime;
-   - read calls create an action, dispatch and commit a result artifact/evidence;
-   - write calls create a frozen proposal and stop the run at
-     `waiting_approval`. After an `allow` decision they execute using the same
-     action ID and a stable idempotency key.
-6. A successful tool result is committed as an artifact plus an evidence record.
-   Failures are returned to the model as structured tool errors.
-7. `submit_final` is parsed as a strict draft, validated against the current
-   evidence and only then turned into the server-rendered final report.
+1. `POST /v1/runs` 提交一个 `run_created` 事件，其中包含不可变的 Profile 快照和初始上下文。运行进入 `queued`。
+2. worker 领取一个可领取的运行（`queued`，或者租约已过期的 `running`），递增租约纪元并启动心跳。之后每一次变更都会在同一个 SQLite 事务内检查所有者、租约纪元、状态和未过期租约。
+3. 上下文由 Profile 的 playbook、当前输入，以及物化消息数组重建出的消息组成。这个数组本身可以从事件（`run_created`、`model_responded`、`tool_result`、`user_message`）还原。
+4. 模型响应会在任何工具调用执行之前提交。内部字段 `_turn_revision` 记录模型实际看到的输入修订。
+5. 工具调用按顺序处理：
+   - 控制工具（`submit_final`、`request_input`、`artifact_read`）由运行时处理；
+   - 只读调用会创建动作、派发调用，并提交结果产物与证据；
+   - 写调用会创建冻结的提案，并让运行停在 `waiting_approval`。收到 `allow` 决定后，使用相同的动作 ID 和稳定的幂等键执行。
+6. 成功的工具结果会提交为产物加证据记录。失败则以结构化工具错误返回给模型。
+7. `submit_final` 会按严格草稿解析，对当前证据校验，只有通过后才生成服务端渲染的最终报告。
 
-State projection:
+状态投影：
 
 ```text
-queued ──claim──▶ running ──write proposal──▶ waiting_approval ──decision──▶ queued
+queued ──领取──▶ running ──写提案──▶ waiting_approval ──决定──▶ queued
                      │                              │
-                     ├── missing information ──────▶ waiting_input ──answer──▶ queued
-                     ├── ambiguous write ──────────▶ needs_reconcile ─decision▶ queued
-                     ├── final validation fails ──▶ running (bounded retry)
-                     └── final report accepted ───▶ completed
-running / waiting / queued ──explicit cancel or unrecoverable error──▶ failed | cancelled
+                     ├── 缺少信息 ────────────────▶ waiting_input ──补充──▶ queued
+                     ├── 写结果不明 ──────────────▶ needs_reconcile ─决定▶ queued
+                     ├── 最终校验失败 ────────────▶ running（有界重试）
+                     └── 最终报告通过 ────────────▶ completed
+running / waiting / queued ──显式取消或不可恢复错误──▶ failed | cancelled
 ```
 
-Lease expiry leaves a run `running` with an expired lease; another worker can
-claim it. That is the crash-recovery path. There is no separate "resume"
-endpoint: the worker is always the recovery agent.
+租约过期后，运行会保持 `running` 但租约失效，另一个 worker 可以领取它。这就是崩溃恢复路径。系统没有单独的“resume”接口：worker 本身就是恢复代理。
 
-## Ledger model
+## 账本模型
 
-The SQLite schema is intentionally normalised for the concurrency-sensitive
-parts:
+SQLite 结构在并发敏感部分刻意做了规范化：
 
-| Table | Purpose |
+| 表 | 用途 |
 | --- | --- |
-| `runs` | materialized run state, input revision, fixed profile snapshot, lease and budgets |
-| `events` | append-only audit history, strictly ordered per run |
-| `actions` | every read/write invocation and write proposal, with effect, args hash, contract hash, status, attempts, evidence/artifact links and resolution |
-| `artifacts` | metadata for content-addressed JSON blobs |
-| `evidences` | run-scoped evidence handles linking a tool call, artifact hash and input revision |
+| `runs` | 物化运行状态、输入修订、固定的 Profile 快照、租约与预算 |
+| `events` | 仅追加的审计历史，按运行严格排序 |
+| `actions` | 每次读写调用与写提案，包含效果、参数哈希、契约哈希、状态、尝试次数、证据/产物关联和对账结果 |
+| `artifacts` | 内容寻址 JSON 对象的元数据 |
+| `evidences` | 运行范围内的证据句柄，关联工具调用、产物哈希与输入修订 |
 
-`ledger.py` owns transactions. A `RunCursor` appends events and records actions
-inside one transaction; the materialized run row and modified actions are
-written before commit. The API opens non-leased transactions for operator
-operations. Worker transactions carry an explicit lease.
+`ledger.py` 负责事务。`RunCursor` 在同一个事务内追加事件并记录动作；物化运行记录和修改过的动作会在提交前写入。API 为操作员操作打开不带租约的事务，worker 的事务则显式携带租约。
 
-## Actions, approvals and contracts
+## 动作、审批与契约
 
-A model-visible tool definition is built from three independent sources:
+模型可见的工具定义由三个相互独立的来源构建：
 
-1. the backend's MCP schema;
-2. the server-side tool catalog's effect/idempotency/injection metadata;
-3. the run profile's allowlist.
+1. 后端的 MCP schema；
+2. 服务端工具目录中的效果、幂等与参数注入元数据；
+3. 运行 Profile 的允许列表。
 
-The catalog, not the model and not MCP annotations, decides whether a call is a
-write. For a write tool, arguments such as `idempotency_key` are injected by the
-runtime and removed from the schema the model sees. The runtime never accepts
-the model's value for that key.
+一个调用是否为写操作，由工具目录决定，而不是由模型或 MCP 注解决定。对于写工具，`idempotency_key` 等参数会在运行时注入，并从模型看到的 schema 中移除。运行时绝不接受模型为该键提供的值。
 
-The action's `contract_hash` fingerprints the profile and the allowed tools'
-effect classification, idempotency metadata, injection list and input schemas.
-It is compared before an approved write executes. A changed contract makes the
-old approval invalid rather than silently interpreting it under a new schema.
-This is a schema-level guarantee, not proof that a server implementation did not
-change behaviour without changing its schema.
+动作的 `contract_hash` 会对 Profile、允许工具的效果分类、幂等元数据、注入参数列表和输入 schema 做指纹。已批准的写操作执行前，会比对当前指纹。契约一旦变化，旧审批即失效，而不是在新 schema 下静默解释它。这是 schema 级别的保证，并不证明服务端实现不会在不修改 schema 的情况下改变行为。
 
-Only one write proposal can be awaiting a decision at a time because a write
-must be the only tool call in its turn. This is a deliberate v0.1 simplification:
-there are no multi-action transaction batches.
+同一时间只能有一个写提案等待决定，因为写操作必须是其所在回合唯一的工具调用。这是 v0.1 的有意简化：没有多动作事务批次。
 
-## Idempotency and reconciliation
+## 幂等与对账
 
-Every write action has a stable key of the form `<run_id>:<tool_call_id>`. The
-approval authorises one logical action; a retry or reconciliation of that action
-reuses the approval and the key. It cannot be repurposed for new arguments.
+每个写动作都有一个稳定键，格式为 `<run_id>:<tool_call_id>`。一次审批授权的是一个逻辑动作；该动作的重试或对账会复用同一审批和同一个键，不能被改用于新的参数。
 
-The tool contract can declare:
+工具契约可以声明：
 
-- `idempotent`: safe to repeat with the same key;
-- `reconcile_tool`: an internal tool that answers "what happened to this key?"
-  using a `{"state": "succeeded" | "failed" | "not_found" | "unknown", "result": ...}`
-  result.
+- `idempotent`：使用同一个键重复调用是安全的；
+- `reconcile_tool`：一个内部工具，用 `{"state": "succeeded" | "failed" | "not_found" | "unknown", "result": ...}` 这样的结果回答“这个键对应的操作发生了什么”。
 
-Recovery rules:
+恢复规则：
 
-- a known successful or failed outcome is committed;
-- a definite "not found" may lead to one idempotent retry;
-- an unknown outcome with no safe retry becomes `needs_reconcile`;
-- an operator can record success or failure, optionally with a result artifact.
+- 已知成功或失败的结果会被提交；
+- 明确返回“未找到”时，至多允许一次幂等重试；
+- 结果未知且没有安全重试路径时，进入 `needs_reconcile`；
+- 操作者可以记录成功或失败，并可选地附上结果产物。
 
-## Context and artifacts
+## 上下文与产物
 
-Tool results are stored as canonical JSON blobs under a SHA-256 key. The model
-receives a bounded preview, an artifact ID and an evidence ID. The complete
-result is not injected into the message stream. It can be inspected through
-`artifact_read` using an RFC 6901 JSON Pointer.
+工具结果会以规范 JSON 对象的形式，按 SHA-256 键存储。模型会收到有界预览、产物 ID 和证据 ID。完整结果不会注入消息流，可以借助 RFC 6901 JSON Pointer，通过 `artifact_read` 查看。
 
-The evidence record captures the artifact hash, creating tool call, input
-revision and creation time. Evidence IDs are deterministic per tool call ID
-within a run. Security comes from run-scoped lookup, not from making IDs hard to
-guess: an invented ID, another run's ID, a pointer that does not resolve and an
-artifact whose bytes no longer match all fail.
+证据记录保存产物哈希、产生它的工具调用、输入修订和创建时间。证据 ID 在单次运行内按工具调用 ID 确定性生成。安全性来自运行范围内的查询，而不是让 ID 难以猜测：编造的 ID、其他运行的 ID、无法解析的 pointer，以及字节已不匹配的产物都会失败。
 
-## Context changes and stale turns
+## 上下文变更与过期回合
 
-Input updates increment a run revision with compare-and-set. An update:
+输入更新使用比较并交换（compare-and-set）方式递增运行修订。一次更新会：
 
-- invalidates `proposed` and approved-but-not-executing actions;
-- clears an open input request;
-- marks existing evidence as belonging to an older revision for completion
-  purposes;
-- does not roll back a side effect that is already executing.
+- 使 `proposed` 和已批准但尚未执行的动作失效；
+- 清除未完成的输入请求；
+- 从完成校验的角度，将已有证据标记为属于旧修订；
+- 不回滚已经在执行的副作用。
 
-Before processing any pending call, the runtime checks the revision attached to
-the assistant turn. If it is older than the run's current revision, remaining
-old tool calls are closed with explicit "input revision changed" results; a
-pending `request_input` is answered with the new input; the model is told to
-reassess. A stale turn can never execute a pending approved write. In-flight
-executing writes are finished or reconciled first, because denying their
-existence would be unsafe.
+处理任何待处理调用之前，运行时会检查助手回合附带的修订。如果它早于运行当前修订，剩余旧工具调用会以明确的“输入修订已变化”结果关闭；待处理的 `request_input` 会用新输入作答；模型被告知需要重新评估。过期回合绝不能执行一个已批准的待执行写操作。对于已经在执行的写操作，会先完成或对账，因为否认它们的存在是不安全的。
 
-The final gate additionally requires every cited evidence record to belong to
-the current revision. That does not automatically invalidate evidence after a
-successful write: the demo playbook explicitly asks the model to re-read the job
-status, and the scenario suite checks that it does.
+最终闸门另外要求所有被引用的证据记录都属于当前修订。这不会使一次成功写操作之前的证据自动失效：演示用的 playbook 明确要求模型重新读取任务状态，场景集也会检查它确实这样做了。
 
-## Offline evaluation
+## 离线评测
 
-The evaluation runner reuses the real `Worker`, `Ledger`, `RunEngine`,
-`ToolGateway`, evidence gate and SQLite schema. It substitutes only:
+评测执行器复用真实的 `Worker`、`Ledger`、`RunEngine`、`ToolGateway`、证据闸门与 SQLite 结构。它只替换以下两项：
 
-- a scripted model, taking the next recorded turn after the run's committed
-  model-call count;
-- a deterministic in-process version of the synthetic operations.
+- 脚本模型：根据运行已提交的模型调用次数，取下一回合的录制结果；
+- 合成操作系统的确定性进程内实现。
 
-It does not use FastAPI, Docker or MCP. MCP transport is covered separately by
-an integration test that starts both real servers and by the Compose smoke.
-This separation makes scenario tests fast and offline while keeping the
-transport independently tested.
+它不使用 FastAPI、Docker 或 MCP。MCP 传输层由另外的集成测试覆盖——测试会启动两个真实服务，Compose 冒烟也会覆盖它。这种分离让场景测试快速且离线，同时传输层仍有独立验证。
 
-Trace grading is a third, non-executing layer over an exported bundle. It checks
-artifact hashes, current-revision evidence, pointer/value consistency, required
-fields, successful action claims and recorded approvals.
+Trace 评分是不执行任何内容的第三层，作用于导出的 Trace 包。它会检查产物哈希、当前修订下的证据、Pointer 与值的一致性、必需字段、成功的动作声明，以及已记录的审批。
 
-## Deliberate non-components
+## 刻意不包含的组件
 
-No Redis, MySQL, MinIO, Kubernetes, visual workflow DAG, background scheduler or
-multi-tenant RBAC is present. Those would expand the operational surface
-without strengthening the four properties this repository exists to make
-inspectable. Storage and model/provider seams are small enough to add later.
+系统中没有 Redis、MySQL、MinIO、Kubernetes、可视化工作流 DAG、后台调度器或多租户 RBAC。它们会扩大运维面，却不会增强本仓库希望变得可检查的四项性质。存储与模型提供方的接缝足够窄，后续可以再加入适配器。

@@ -1,86 +1,47 @@
-# Design decisions
+# 设计决策
 
-These are the trade-offs that keep the project inspectable. They are not
-intended as universal recommendations for every agent platform.
+这些取舍让项目保持可检查。它们并不打算成为所有 Agent 平台的通用建议。
 
-## Local-first SQLite, not a distributed stack
+## 本地优先的 SQLite，而不是分布式栈
 
-The difficult properties are atomic checkpoints, lease fencing, version-bound
-approvals and evidence validity. MySQL, Redis and MinIO would add deployment
-surface without proving those properties. SQLite WAL plus explicit transactions
-supports the single-host reference and makes the OS-kill test practical. Storage
-seams (Ledger transactions, artifact interface) are deliberately narrow so a
-server-backed adapter can be added later.
+真正困难的性质是原子检查点、租约围栏、绑定版本的审批和证据有效性。MySQL、Redis 和 MinIO 会增加部署面，却无法证明这些性质。SQLite WAL 加显式事务支持单机参考实现，也让操作系统级强杀测试切实可行。存储接缝（Ledger 事务、产物接口）被刻意保持狭窄，以便后续加入服务端存储适配器。
 
-## Append-only events plus a materialized projection
+## 仅追加事件 + 物化投影
 
-Events are the audit and reconstruction source. The run row and action rows are
-materialized for fast checks and API reads. A crash can leave only committed
-state because both are written in one transaction. A snapshot store or event
-compaction is not needed at this scale.
+事件是审计与重建的事实来源。运行行和动作行是为了快速检查与 API 读取而物化的。由于两者在同一事务中写入，崩溃后只会留下已提交状态。在当前规模下，不需要快照存储或事件压缩。
 
-## Commit the model decision before acting
+## 先提交模型决策，再执行
 
-Re-calling a model after a crash would produce a different decision than the one
-an operator may already have approved. The response, including its
-input-revision marker, is therefore durable before tool handling. A resumed run
-uses the stored decision or explicitly closes a stale turn.
+崩溃后重新调用模型，会产生一个与操作者可能已经批准的决定不同的结果。因此，模型响应（包括其输入修订标记）会在处理工具之前持久化。恢复运行时使用已存决策，或者显式关闭过期回合。
 
-## One actionable write per turn
+## 每轮只允许一个可执行写操作
 
-Writes, `request_input` and `submit_final` must be the sole call in an assistant
-turn. Batched read calls are allowed. This prevents a model from authorising a
-sequence that silently continues after a human decision, and it removes a class
-of ambiguous multi-side-effect journaling. The cost is an extra model turn.
+写操作、`request_input` 和 `submit_final` 必须是助手回合中唯一的调用；只读调用可以批量执行。这防止模型授权一个会在人工决定后静默继续的动作序列，也消除了一类结果不明的多副作用记录问题。代价是多一个模型回合。
 
-## Input revision rather than a dependency graph
+## 用输入修订替代依赖图
 
-A generic dependency graph for "which derived facts are stale" was rejected for
-v0.1. Instead, an input update has a clear contract: old approvals cannot
-execute, old evidence cannot satisfy the final gate, and the agent must
-re-establish live facts. The harness does not pretend to infer which tool
-outputs depend on which input field.
+v0.1 没有引入通用的“哪些派生事实已经过期”的依赖图。取而代之，输入更新有一个清晰契约：旧审批不能执行，旧证据不能满足完成闸门，Agent 必须重新建立实时事实。框架并不假装能够推断哪个工具输出依赖哪个输入字段。
 
-## Deterministic evidence gate, no LLM judge
+## 确定性证据闸门，不使用 LLM 裁判
 
-The gate checks facts that can be resolved, artifact integrity and authority for
-action claims. It does not ask another model to judge whether a narrative
-conclusion is supported. That would add cost, non-determinism and a second model
-to trust. The boundary is documented rather than blurred.
+闸门检查能够解析的事实、产物完整性和动作声明的授权。它不会让另一个模型来判断一段叙述性结论是否有依据，因为那会增加成本、非确定性，并引入第二个需要信任的模型。边界因此被写清楚，而不是模糊掉。
 
-## Read and change MCP servers are separate
+## 只读与变更 MCP 服务分离
 
-Read tools are automatically allowed; write tools have a different effect class.
-Separating the servers makes the Compose policy concrete: a write credential and
-write network identity are not needed for status and log inspection. MCP
-annotations are not trusted as the authorization source; a server-side catalog
-is.
+只读工具自动允许；写工具属于不同效果分类。拆分服务让 Compose 策略变得具体：查询状态和日志不需要写凭据，也不需要写网络身份。MCP 注解不被信任为授权来源，授权来自服务端工具目录。
 
-## No shell tool in the reference domain
+## 参考域中不提供 shell 工具
 
-The synthetic triage task does not need arbitrary command execution. Adding one
-would require a serious OS sandbox discussion and would distract from approvals,
-idempotency and evidence. The scaffold demonstrates tool-level least privilege,
-not general untrusted-code isolation.
+合成排障任务不需要任意命令执行。加入 shell 会要求认真讨论操作系统沙箱，并分散对审批、幂等和证据机制的注意力。这个脚手架展示的是工具级最小权限，不是通用不可信代码隔离。
 
-## Fresh MCP sessions per operation
+## 每次操作新建 MCP 会话
 
-The synchronous worker adapter opens a short-lived Streamable HTTP session for
-each list/call operation. This keeps the adapter small, reconnect behavior
-obvious and tests simple. It is inefficient at high throughput and currently
-produces benign session-close log noise from the SDK. A persistent async client
-is a natural later optimization.
+同步 worker 适配器为每次列出工具或调用操作打开一个短期 Streamable HTTP 会话。这让适配器保持小巧、重连行为直观、测试简单。在高吞吐场景下它并不高效，而且 SDK 目前会在会话关闭时产生无害的日志噪声。持久异步客户端是自然的后续优化方向。
 
-## Scripted demo first, real model optional
+## 脚本演示优先，真实模型可选
 
-Without a scripted path, a public repository's reproducibility depends on paid
-credentials and model availability. The scripted provider exercises the real
-runtime, policy and persistence; it is not presented as evidence of model
-quality. The OpenAI-compatible adapter is small and provider-neutral.
+如果没有脚本路径，公开仓库的可复现性就依赖于付费凭据和模型可用性。脚本提供方会走真实的运行时、策略与持久化路径；它不被当作模型质量的证据。OpenAI 兼容适配器保持小巧，并且不绑定特定厂商。
 
-## SQLite schema and actions are not a general workflow engine
+## SQLite 结构与动作记录不是通用工作流引擎
 
-There is no visual DAG, cron scheduler, webhook ingestion or memory subsystem in
-v0.1. Those are genuine extensions but each adds a new trust boundary. The
-current repository favors a narrow set of properties with tests that fail when
-they are weakened.
+v0.1 没有可视化 DAG、cron 调度器、Webhook 接入或记忆子系统。这些都是真实的扩展方向，但每一个都会引入新的信任边界。当前仓库更看重一组范围窄、在遭到削弱时会导致测试失败的性质。

@@ -1,155 +1,97 @@
-# Guarantees and semantics
+# 保证与语义
 
-This page states what the implementation actually enforces, including the places
-where a stronger claim would be misleading.
+本页说明实现实际强制了什么，也包括那些如果做出更强声称就会造成误导的地方。
 
-## 1. Durable execution
+## 1. 持久执行
 
-**What is committed**
+**提交了什么**
 
-Model messages are appended to the event log before any of their tool calls are
-executed. A model call that has a committed response is never repeated just
-because a worker died. Read and write actions have durable rows with their
-arguments, scope and attempts. A successful result commits the evidence/artifact
-metadata and the tool message in one transaction.
+模型消息会在其任何工具调用执行之前追加到事件日志。一个已经提交响应的模型调用，不会仅因 worker 死亡而被重复调用。只读和写动作都有持久的记录，包含参数、范围和尝试次数。成功结果会在同一个事务中提交证据/产物元数据以及工具消息。
 
-**Crash windows**
+**崩溃窗口**
 
-| Crash point | Recovery behavior |
+| 崩溃时点 | 恢复行为 |
 | --- | --- |
-| before the model response commits | the next worker may call the model again; no tool effect was authorised by that response |
-| after the model response commits, before a read/write call is dispatched | the next worker resumes from the stored response; read calls are retried, write calls still require approval |
-| while a read is executing | the read action is retried; reads are side-effect free |
-| while a write is executing | the runtime uses the idempotency key, reconciles if the tool supports it, or stops at `needs_reconcile` |
-| after a result commits but before the next model call | the result is kept; the run resumes with that tool message in context |
-| after the final report commits | the run is terminal; a new input requires a new run |
+| 模型响应提交之前 | 下一个 worker 可能再次调用模型；该响应尚未授权任何工具副作用 |
+| 模型响应已提交、读/写调用尚未派发 | 下一个 worker 从已存响应继续；只读调用重试，写调用仍需要审批 |
+| 只读调用执行期间 | 重试该只读动作；只读没有副作用 |
+| 写调用执行期间 | 运行时使用幂等键；工具支持时进行对账，否则停在 `needs_reconcile` |
+| 结果已提交、下一次模型调用尚未发生 | 保留结果；运行带着该工具消息继续 |
+| 最终报告已提交 | 运行已进入终态；新的输入需要新建运行 |
 
-**Leases and fencing**
+**租约与围栏**
 
-Workers claim runs with an owner token, an incrementing epoch and an expiry.
-Every worker mutation verifies all three inside its transaction. If a slow or
-old worker wakes after another worker has claimed the run, its commit fails with
-`LeaseLostError`. Fencing prevents stale commits; it cannot retract a network
-request already sent. That is why idempotency/reconciliation is a separate
-mechanism, not an implementation detail of leasing.
+worker 使用所有者令牌、递增的租约纪元和过期时间领取运行。worker 的每次变更都会在自己的事务内验证这三项。如果一个缓慢或陈旧的 worker 在另一个 worker 已领取运行之后才醒来，它的提交会以 `LeaseLostError` 失败。围栏（fencing）阻止陈旧提交，却无法撤回已经发出的网络请求。正因如此，幂等/对账是独立机制，而不是租约机制的一个实现细节。
 
-**Not guaranteed**
+**不保证什么**
 
-- The runtime does not provide exactly-once execution of arbitrary external
-  side effects. The synthetic retry service supports key-based deduplication and
-  lookup. A real tool must implement an equivalent contract or the action will
-  require operator reconciliation.
-- Multiple hosts, shared-database HA and exactly-once event delivery are out of
-  scope. SQLite is local durable storage for a single-host deployment.
-- A worker liveness failure is detected through lease expiry. The heartbeat is
-  best-effort; a network partition can make the lease expire while the old
-  process still exists. Fencing and idempotency are the safety net.
+- 运行时不对任意外部副作用提供 exactly-once 执行。合成重试服务支持基于键的去重和查询；真实工具必须实现等价契约，否则该动作需要操作者人工对账。
+- 多主机、共享数据库高可用和 exactly-once 事件投递不在范围内。SQLite 是单机部署的本地持久化存储。
+- worker 存活失败通过租约过期来发现。心跳是尽力而为的；网络分区可能让租约在旧进程仍存在时过期。fencing 与幂等是安全网。
 
-## 2. Bounded authority
+## 2. 有边界的权限
 
-**Policy**
+**策略**
 
-The profile lists the MCP tools the model may see. Every tool also needs a
-server-side catalog entry and a backend definition. Unknown tools and tools not
-in the profile are rejected before dispatch. There is no "allow all" fallback.
+Profile 列出模型可以看见的 MCP 工具。每个工具还需要服务端目录条目和后端定义。未知工具以及不在 Profile 中的工具会在派发前被拒绝，没有“全部允许”的兜底。
 
-**Approvals**
+**审批**
 
-A write tool never runs directly. The runtime freezes an `ActionRecord` with:
+写工具绝不直接运行。运行时会冻结一条 `ActionRecord`，包含：
 
-- canonical arguments and their SHA-256 hash;
-- the input revision seen by the model;
-- the tool contract fingerprint;
-- an idempotency key;
-- the model message that proposed it (as unverified rationale for the operator).
+- 规范化参数及其 SHA-256 哈希；
+- 模型看到的输入修订；
+- 工具契约指纹；
+- 幂等键；
+- 提出它的模型消息（对操作者而言是未经核实的理由说明）。
 
-An approval permits only that action ID. If the model changes any argument, it
-needs a new proposal. If the input revision changes, a proposed or approved but
-not executing action is invalidated. If the tool contract changes, an approved
-action is invalidated instead of being interpreted under different rules.
+一次审批只允许该动作 ID。如果模型修改了任何参数，就需要新提案；如果输入修订变化，待审批或已批准但尚未执行的动作会失效；如果工具契约变化，已批准的动作也会失效，而不会按不同的规则解释它。
 
-One approval authorises one **logical** action. Recovery may re-dispatch that
-same action with the same idempotency key without another approval. It cannot be
-used for a different call.
+一次审批授权一个**逻辑**动作。恢复流程可以在不需要再次审批的情况下，用同一个幂等键重新派发该动作，但不能把它用于不同的调用。
 
-**Input revisions**
+**输入修订**
 
-The API accepts input updates with an expected revision. A successful update
-increments the revision. The update is cooperative with an actively running
-worker: it does not hold a distributed lock across a model call. The worker
-checks the revision again inside the transaction before it dispatches a write.
+API 接受带预期修订号的输入更新。更新成功后递增修订号。更新与正在运行的 worker 是协作式的：它不会在一次模型调用期间持有分布式锁。worker 在派发写操作之前，会在事务内再次检查修订号。
 
-**Limits**
+**限制**
 
-- One write per approval; no multi-action transactional batch.
-- An action already executing when input changes is allowed to finish or enter
-  reconciliation. The side effect is not retroactively denied.
-- Resource scoping is tool-level. If a write tool can address multiple target
-  resources, the arguments are visible to the operator and bound to the
-  approval, but there is no per-argument policy DSL in v0.1.
-- Cancelling a run is refused while a write is actively executing. Cancelling
-  during a model call or before dispatch stops further progress.
-- Profile/policy snapshots are fixed per run. Changing a profile affects new
-  runs only.
+- 一次审批对应一个写操作，没有多动作事务批次。
+- 输入变化时已在执行的动作可以完成或进入对账；副作用不会被追溯性地否定。
+- 资源范围限定在工具级别。如果一个写工具可以操作多个目标资源，参数对操作者可见并绑定在审批中，但 v0.1 没有针对单个参数资源的策略 DSL。
+- 写操作正在执行时拒绝取消运行。在模型调用期间或派发之前取消，会停止后续进展。
+- Profile/策略快照按运行固定。修改 Profile 只影响新建运行。
 
-## 3. Evidence-bound completion
+## 3. 证据绑定的完成
 
-`submit_final` is not a free-form final message. It accepts a strict draft with
-three kinds of fields:
+`submit_final` 不是自由形式的最终回复。它接受一个严格的草稿，包含三类字段：
 
-1. **facts** — a name, value and evidence reference with a JSON Pointer. The
-   gate resolves the pointer in a current-run, current-revision artifact whose
-   content hash still matches. The value must equal the resolved JSON value
-   exactly (canonical JSON comparison).
-2. **judgments** — a name, text and at least one current evidence reference. A
-   pointer is optional; if present it must resolve. The gate verifies
-   provenance, not that the text is a valid inference.
-3. **actions** — a `tool_call_id` that must correspond to a successful **write**
-   action in this run, with a recorded approval.
+1. **事实**：名称、值和带 JSON Pointer 的证据引用。闸门会在当前运行、当前修订、内容哈希仍匹配的产物中解析该 Pointer；值必须与解析出的 JSON 值完全一致（按规范 JSON 比较）。
+2. **判断**：名称、文本和至少一条当前证据引用。Pointer 可选；提供时必须能够解析。闸门只校验来源，不校验文本是否为有效推论。
+3. **动作**：一个 `tool_call_id`，必须对应本运行中一次成功的**写**动作，并且有已记录的审批。
 
-The server renders the final report from validated bindings. Missing required
-fields, a fabricated ID, an ID from another run, an older-revision ID, a broken
-pointer, a changed artifact and an unproven action claim all fail. The draft is
-returned with structured errors and can be repaired within the profile's budget.
+服务端根据通过校验的绑定渲染最终报告。缺少必需字段、编造 ID、使用其他运行的 ID、使用旧修订的 ID、破坏 Pointer、篡改产物或提出没有成功记录的动作声明，都会失败。草稿会带着结构化错误返回，并可在 Profile 的预算内修正。
 
-**Deliberately not claimed**
+**刻意不作出的声称**
 
-- This is not a proof that the evidence semantically entails a judgment or a
-  free-text summary. A model can cite a real log line and still misread it.
-- JSON Pointer equality is exact after JSON parsing. It is not fuzzy numeric or
-  natural-language equivalence.
-- Evidence can be cited from before a successful side effect if the input
-  revision did not change. The demo explicitly refreshes status after the write,
-  but the gate can only enforce the revision it knows about.
-- The policy controls available tools, not the truthfulness of tool services.
+- 这不能证明证据在语义上支持某个判断或自由文本摘要。模型可以引用一行真实日志，却仍然误解它。
+- JSON Pointer 相等是 JSON 解析之后的严格相等，不是数值近似或自然语言等价。
+- 如果输入修订没有变化，成功副作用之前的证据仍可被引用。演示会明确在写操作后刷新状态，但闸门只能约束它知道的修订。
+- 策略控制的是可用工具，而不是工具服务本身是否真实。
 
-## 4. Replay and regression
+## 4. 重放与回归
 
-**Trace reconstruction**
+**Trace 重建**
 
-The following event types carry enough information to rebuild the model
-conversation: `run_created`, `model_responded`, `tool_result`, `user_message`.
-`reconstruct_messages` is tested against the materialized message array after a
-complete run.
+以下事件类型携带了重建模型对话所需的信息：`run_created`、`model_responded`、`tool_result`、`user_message`。`reconstruct_messages` 会在完整运行后与物化消息数组进行测试比对。
 
-**Scenario evaluation**
+**场景评测**
 
-Scenarios use the real runtime with deterministic model choices and synthetic
-tools. The suite checks not only final state but absences: zero successful
-unauthorised writes, zero retry effects when a write is invalidated, and the
-presence of bound evidence. Security cases are reported separately and a single
-security failure fails the suite.
+场景使用真实运行时，配以确定性的模型选择和合成工具。测试集不仅检查最终状态，也检查“不应该发生”的事情：成功执行的未授权写操作为零、写操作失效后重试效果为零，以及存在已绑定证据。安全用例单独报告，任意一个安全用例失败都会使整个测试集失败。
 
-**Baseline**
+**基线**
 
-The committed baseline records every expected case and its category. Comparison
-fails for any current failure, any missing baseline case and a security case
-changing category. The baseline is intentionally explicit: update it in a
-reviewed commit when behavior or expectations legitimately change. A check that
-the comparator really fails is part of the test suite.
+已提交的基线记录每个预期用例及其类别。当前任何失败、基线中缺失的用例，或安全用例类别改变，都会使比较失败。基线有意保持显式：当行为或预期合理变化时，应在经过评审的提交中更新它。测试套件本身包含一项检查，证明比较器确实会在这些情况下失败。
 
-**Live models**
+**真实模型**
 
-Live models are not part of the blocking suite. Their choices vary, and using an
-aggregate score to hide one unsafe action would defeat the purpose of the
-safety cases. Provider adapters are opt-in and documented separately.
+真实模型不属于阻塞式测试集。它们的选择会波动，而用总体分数掩盖一次不安全的动作，会违背安全用例存在的意义。提供方适配器是可选启用的，并单独记录。
