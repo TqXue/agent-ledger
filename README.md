@@ -1,5 +1,7 @@
 # AgentLedger
 
+[![CI](https://github.com/TqXue/agent-ledger/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TqXue/agent-ledger/actions/workflows/ci.yml)
+
 **可恢复、受约束、证据绑定的工具型 Agent 运行时与离线评测脚手架。**
 
 [English overview](#english-overview)
