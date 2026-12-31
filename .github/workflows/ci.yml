@@ -33,7 +33,7 @@ jobs:
       - name: Offline evaluation against committed baseline
         run: uv run aledger eval --baseline baselines/smoke.json --report-dir out/eval
       - name: Upload evaluation reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: evaluation-reports
           path: out/eval
